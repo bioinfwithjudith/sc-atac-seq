@@ -1,0 +1,373 @@
+---
+title: "atac-seq"
+author: "Judith Rodriguez and Keenan Anderson-Fears"
+date: "5/7/2021"
+output: html_document
+---
+
+```{r}
+#knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(edgeR)
+library(tidyr)
+library(MASS)
+library(data.table)
+library(limma)
+library(Glimma)
+library(EnhancedVolcano)
+library(gprofiler2)
+library(pheatmap)
+library(PoiClaClu)
+library(ashr)
+library(vsn)
+library(apeglm)
+library(gplots)
+library(clusterProfiler)
+library(enrichplot)
+library(ggplot2)
+library(topGO)
+options(connectionObserver = NULL) #IF FOLLOWING LINE DOES NOT WORK, UNCOMENT THIS
+library(org.Mm.eg.db)
+library(ALL)
+library(stringr)
+
+#install.packages(knitr)
+
+#install.packages(rmdformats)
+
+#install.packages(dplyr)
+
+#install.packages(DT)
+
+#install.packages(tidyr)
+
+#install.packages(ggplot2)
+
+#install.packages(magrittr)
+
+#install.packages(devtools)
+
+#source('https://bioconductor.org/library.R')
+
+#Needed for mac and Linux only library(Rsubread) ##
+
+library(Rsamtools)
+
+library(GenomicAlignments)
+
+library(soGGi)
+
+library(rtracklayer)
+
+library(ChIPQC)
+
+library(ChIPseeker)
+
+library(rGREAT)
+
+library(limma)
+
+library(DESeq2)
+
+library(TxDb.Mmusculus.UCSC.mm10.knownGene)
+
+library(tracktables)
+
+library(clusterProfiler)
+
+options(connectionObserver = NULL)
+library(org.Mm.eg.db)
+
+library(MotifDb)
+
+library(Biostrings)
+
+library(ggupset)
+
+library(Rsubread)
+
+library(Rsamtools)
+library(ggplot2)
+library(magrittr)
+library(gridExtra)
+
+library(GenomicAlignments)
+
+library(ChIPQC)
+library(rtracklayer)
+library(DT)
+library(dplyr)
+library(tidyr)
+
+library(ChIPseeker)
+library(limma)
+
+#library(BSgenome.Hsapiens.UCSC.hg19)
+
+#Finally we need development version of soGGi (named here 1.10.4) not version on Bioconductor (1.10.0)
+devtools::install_github('ThomasCarroll/soGGi')
+```
+
+
+```{r}
+# Reading in bam files
+# https://www.bioconductor.org/help/course-materials/2014/BioC2014/Bioc2014_ChIPQC_Practical.pdf
+blkList <- import.bed("~/Genrich/data/mm10.blacklist.bed")
+
+# File names of peak files for intersected replicates
+HSC_openRegionPeaks <- "~/Genrich/data/HSC.narrowPeak"
+CMP_openRegionPeaks <- "~/Genrich/data/CMP.narrowPeak"
+CFUE_openRegionPeaks <- "~/Genrich/data/CFUE.narrowPeak"
+ERYB_openRegionPeaks <- "~/Genrich/data/ERYB.narrowPeak"
+
+# Reading in peak files for intersected replicates
+HSC_qcRes <- ChIPQCsample("~/Genrich/data/HSC_sorti.bam", 
+    peaks = HSC_openRegionPeaks, annotation = "mm10", blacklist = blkList, 
+    verboseT = FALSE)
+CMP_qcRes <- ChIPQCsample("~/Genrich/data/CMP_sorti.bam", 
+    peaks = CMP_openRegionPeaks, annotation = "mm10", blacklist = blkList, 
+    verboseT = FALSE)
+CFUE_qcRes <- ChIPQCsample("~/Genrich/data/CFUE_sorti.bam", 
+    peaks = CFUE_openRegionPeaks, annotation = "mm10", blacklist = blkList, 
+    verboseT = FALSE)
+ERYB_qcRes <- ChIPQCsample("~/Genrich/data/ERYB_sorti.bam", 
+    peaks = ERYB_openRegionPeaks, annotation = "mm10", blacklist = blkList, 
+    verboseT = FALSE)
+
+```
+
+
+```{r}
+#Annotating peaks to genes.
+
+#Peak annotations of intersected replicates
+HSC_genrich_Anno<-annotatePeak(HSC_qcRes,TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+CMP_genrich_Anno<-annotatePeak(CMP_qcRes,TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+CFUE_genrich_Anno<-annotatePeak(CFUE_qcRes,TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+ERYB_genrich_Anno<-annotatePeak(ERYB_qcRes,TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+
+HSC_genrich_Anno
+CMP_genrich_Anno
+CFUE_genrich_Anno
+ERYB_genrich_Anno
+```
+
+
+```{r}
+#Displaying annotation distribution
+
+
+# HSC
+plotAnnoPie(HSC_genrich_Anno,main='HSC')
+plotAnnoBar(HSC_genrich_Anno,main='HSC')
+upsetplot(HSC_genrich_Anno)
+
+# CMP
+plotAnnoPie(CMP_genrich_Anno,main='CMP')
+plotAnnoBar(CMP_genrich_Anno,main='CMP')
+upsetplot(CMP_genrich_Anno)
+
+
+# CFUE
+plotAnnoPie(CFUE_genrich_Anno,main='CFUE')
+plotAnnoBar(CFUE_genrich_Anno,main='CFUE')
+upsetplot(CFUE_genrich_Anno)
+
+#ERYB
+plotAnnoPie(ERYB_genrich_Anno,main='ERYB')
+plotAnnoBar(ERYB_genrich_Anno,main='ERYB')
+upsetplot(ERYB_genrich_Anno)
+```
+
+# Differential for ATAC-Seq Using DeSeq2
+
+```{r}
+#Here we will use soGGi to produce merge our open regions from all samples into a set of non-redundant (no overlapping regions) open regions present in any sample.
+peaks <- dir("~/Genrich/peaks/", pattern = "*.narrowPeak",full.names = TRUE)
+myPeaks <- lapply(peaks, ChIPQC:::GetGRanges, simple = TRUE)
+names(myPeaks) <- c("HSC1","HSC2","CMP1","CMP2", "CFUE1","CFUE2","ERYB1","ERYB2")
+myGRangesList<-GRangesList(myPeaks)   
+reduced <- reduce(unlist(myGRangesList))
+consensusIDs <- paste0("consensus_", seq(1, length(reduced)))
+mcols(reduced) <- do.call(cbind, lapply(myGRangesList, function(x) (reduced %over% x) + 0))
+reducedConsensus <- reduced
+mcols(reducedConsensus) <- cbind(as.data.frame(mcols(reducedConsensus)), consensusIDs)
+consensusIDs <- paste0("consensus_", seq(1, length(reducedConsensus)))
+```
+
+```{r}
+# Overlap of nucleosome free regions among replicates
+as.data.frame(elementMetadata(reducedConsensus)) %>% dplyr::select(starts_with("HSC")) %>% 
+    vennDiagram(main = "Overlap for HSC Replicate open regions")
+as.data.frame(elementMetadata(reducedConsensus)) %>% dplyr::select(starts_with("CMP")) %>% 
+    vennDiagram(main = "Overlap for CMP Replicate open regions")
+as.data.frame(elementMetadata(reducedConsensus)) %>% dplyr::select(starts_with("CFUE")) %>% 
+    vennDiagram(main = "Overlap for CFUE Replicate regions")
+as.data.frame(elementMetadata(reducedConsensus)) %>% dplyr::select(starts_with("ERYB")) %>% 
+    vennDiagram(main = "Overlap for ERYB Replicate open regions")
+
+```
+
+```{r}
+#PCA of overlaps (occupancy analysis).
+
+myPlot <- as.data.frame(elementMetadata(reducedConsensus)) %>% dplyr::select(-consensusIDs) %>% 
+    as.matrix %>% t %>% prcomp %>% .$x %>% data.frame %>% mutate(Samples = rownames(.)) %>% 
+    mutate(Group = gsub("_\\d", "", Samples)) %>% ggplot(aes(x = PC1, y = PC2, 
+    colour = Group)) + geom_point(size = 5)
+
+myPlot
+```
+
+
+```{r}
+# Counting for differential ATAC-seq.
+# counting for differential expression
+occurrences <- elementMetadata(reducedConsensus) %>% as.data.frame %>% dplyr::select(-consensusIDs) %>% 
+    rowSums
+table(occurrences) %>% rev %>% cumsum
+
+```
+
+```{r}
+# filter reduce counts
+reducedConsensus <- reducedConsensus[occurrences >= 2, ]
+
+bamsToCount <- dir("~/Genrich/bams/", full.names = TRUE, pattern = "*.\\.bam$")
+# indexBam(bamsToCount)
+regionsToCount <- data.frame(GeneID = paste("ID", seqnames(reducedConsensus), 
+    start(reducedConsensus), end(reducedConsensus), sep = "_"), Chr = seqnames(reducedConsensus), 
+    Start = start(reducedConsensus), End = end(reducedConsensus), Strand = strand(reducedConsensus))
+fcResults <- featureCounts(bamsToCount, annot.ext = regionsToCount, isPairedEnd = TRUE, 
+    countMultiMappingReads = FALSE, maxFragLength = 100)
+myCounts <- fcResults$counts
+colnames(myCounts) <- c("HSC1","HSC2","CMP1","CMP2", "CFUE1","CFUE2","ERYB1","ERYB2")
+
+```
+
+```{r}
+peaks <- dir("~/Genrich/peaks/", pattern = "*.narrowPeak",full.names = TRUE)
+myPeaks <- lapply(peaks, ChIPQC:::GetGRanges, simple = TRUE)
+names(myPeaks) <- c("HSC1","HSC2","CMP1","CMP2", "CFUE1","CFUE2","ERYB1","ERYB2")
+myGRangesList<-GRangesList(myPeaks)   
+reduced <- reduce(unlist(myGRangesList))
+consensusIDs <- paste0("consensus_", seq(1, length(reduced)))
+mcols(reduced) <- do.call(cbind, lapply(myGRangesList, function(x) (reduced %over% x) + 0))
+reducedConsensus <- reduced
+mcols(reducedConsensus) <- cbind(as.data.frame(mcols(reducedConsensus)), consensusIDs)
+consensusIDs <- paste0("consensus_", seq(1, length(reducedConsensus)))
+
+bamsToCount <- dir("~/Genrich/bams/", full.names = TRUE, pattern = "*.\\.bam$")
+# indexBam(bamsToCount)
+regionsToCount <- data.frame(GeneID = paste("ID", seqnames(reducedConsensus), 
+    start(reducedConsensus), end(reducedConsensus), sep = "_"), Chr = seqnames(reducedConsensus), 
+    Start = start(reducedConsensus), End = end(reducedConsensus), Strand = strand(reducedConsensus))
+fcResults <- featureCounts(bamsToCount, annot.ext = regionsToCount, isPairedEnd = TRUE, 
+    countMultiMappingReads = FALSE, maxFragLength = 100)
+myCounts <- fcResults$counts
+colnames(myCounts) <- c("HSC1","HSC2","CMP1","CMP2", "CFUE1","CFUE2","ERYB1","ERYB2")
+Group <- factor(c("HSC", "HSC","CMP","CMP" ,"CFUE", "CFUE","ERYB","ERYB"))
+metaData <- data.frame(Group, row.names = names(myCounts))
+atacDDS <- DESeqDataSetFromMatrix(myCounts, metaData, ~Group, rowRanges = reducedConsensus)
+atacDDS
+atacDDS <- DESeq(atacDDS,fitType="mean")
+atac_Rlog <- rlog(atacDDS)
+plotPCA(atac_Rlog, intgroup = "Group", ntop = nrow(atac_Rlog))
+
+```
+
+#HSC X CMP
+
+```{r}
+# hsc vs cmp comparison
+HSCxCMP <- results(atacDDS, c("Group", "HSC", "CMP"), format = "GRanges")
+HSCxCMP <- HSCxCMP[order(HSCxCMP$pvalue)]
+
+# peak annotation
+annoHSCxCMP <- annotatePeak(HSCxCMP, TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+
+# filter annotation to obtain up and down regulated genes
+annoHSCxCMP.df <- as.data.frame(as.GRanges(annoHSCxCMP))
+go1.annoHSCxCMP.df <- filter(annoHSCxCMP.df, annoHSCxCMP.df$log2FoldChange > 0)
+go2.annoHSCxCMP.df <- filter(annoHSCxCMP.df, annoHSCxCMP.df$log2FoldChange < 0)
+
+# Get gene ids for up and down regulated
+go1.geneids.HSCxCMP <- go1.annoHSCxCMP.df$geneId %>% str_replace("\\..*", "")
+go2.geneids.HSCxCMP <- go2.annoHSCxCMP.df$geneId %>% str_replace("\\..*", "")
+
+# perforn rnrichment for up and down rrgulated
+go1.HSCxCMP <- enrichGO(go1.geneids.HSCxCMP, OrgDb = "org.Mm.eg.db", ont = "BP")
+go2.HSCxCMP <- enrichGO(go2.geneids.HSCxCMP, OrgDb = "org.Mm.eg.db", ont = "BP")
+
+# save up and down
+write.table(go1.HSCxCMP, "~/Genrich/output/HSCxCMP_go_up.csv", sep="\t", col.names=T, row.names=T)
+write.table(go2.HSCxCMP, "~/Genrich/output/HSCxCMP_go_down.csv", sep="\t", col.names=T, row.names=T)
+
+#another way to visualize the table
+#head(go1, 10) %>% dplyr::select(ID, Description, pvalue, p.adjust) %>% datatable(elementId = "goEle1")
+#head(go2, 10) %>% dplyr::select(ID, Description, pvalue, p.adjust) %>% datatable(elementId = "goEle2")
+```
+
+
+#HSC X CFUE
+
+```{r}
+# hsc vs CFUE comparison
+HSCxCFUE <- results(atacDDS, c("Group", "HSC", "CFUE"), format = "GRanges")
+HSCxCFUE <- HSCxCFUE[order(HSCxCFUE$pvalue)]
+
+# peak annotation
+annoHSCxCFUE <- annotatePeak(HSCxCFUE, TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+
+# filter annotation to obtain up and down regulated genes
+annoHSCxCFUE.df <- as.data.frame(as.GRanges(annoHSCxCFUE))
+go1.annoHSCxCFUE.df <- filter(annoHSCxCFUE.df, annoHSCxCFUE.df$log2FoldChange > 0)
+go2.annoHSCxCFUE.df <- filter(annoHSCxCFUE.df, annoHSCxCFUE.df$log2FoldChange < 0)
+
+# Get gene ids for up and down regulated
+go1.geneids.HSCxCFUE <- go1.annoHSCxCFUE.df$geneId %>% str_replace("\\..*", "")
+go2.geneids.HSCxCFUE <- go2.annoHSCxCFUE.df$geneId %>% str_replace("\\..*", "")
+
+# perforn rnrichment for up and down rrgulated
+go1.HSCxCFUE <- enrichGO(go1.geneids.HSCxCFUE, OrgDb = "org.Mm.eg.db", ont = "BP")
+go2.HSCxCFUE <- enrichGO(go2.geneids.HSCxCFUE, OrgDb = "org.Mm.eg.db", ont = "BP")
+
+# save up and down
+write.table(go1.HSCxCFUE, "~/Genrich/output/HSCxCFUE_go_up.csv", sep="\t", col.names=T, row.names=T)
+write.table(go2.HSCxCFUE, "~/Genrich/output/HSCxCFUE_go_down.csv", sep="\t", col.names=T, row.names=T)
+```
+
+
+
+#HSC X ERYB
+
+```{r}
+# hsc vs cmp comparison
+HSCxERYB <- results(atacDDS, c("Group", "HSC", "ERYB"), format = "GRanges")
+HSCxERYB <- HSCxERYB[order(HSCxERYB$pvalue)]
+
+# peak annotation
+annoHSCxERYB <- annotatePeak(HSCxERYB, TxDb = TxDb.Mmusculus.UCSC.mm10.knownGene)
+
+# filter annotation to obtain up and down regulated genes
+annoHSCxERYB.df <- as.data.frame(as.GRanges(annoHSCxERYB))
+go1.annoHSCxERYB.df <- filter(annoHSCxERYB.df, annoHSCxERYB.df$log2FoldChange > 0)
+go2.annoHSCxERYB.df <- filter(annoHSCxERYB.df, annoHSCxERYB.df$log2FoldChange < 0)
+
+# Get gene ids for up and down regulated
+go1.geneids.HSCxERYB <- go1.annoHSCxERYB.df$geneId %>% str_replace("\\..*", "")
+go2.geneids.HSCxERYB <- go2.annoHSCxERYB.df$geneId %>% str_replace("\\..*", "")
+
+# perforn rnrichment for up and down rrgulated
+go1.HSCxERYB <- enrichGO(go1.geneids.HSCxERYB, OrgDb = "org.Mm.eg.db", ont = "BP")
+go2.HSCxERYB <- enrichGO(go2.geneids.HSCxERYB, OrgDb = "org.Mm.eg.db", ont = "BP")
+
+# save up and down
+write.table(go1.HSCxERYB, "~/Genrich/output/HSCxERYB_go_up.csv", sep="\t", col.names=T, row.names=T)
+write.table(go2.HSCxERYB, "~/Genrich/output/HSCxERYB_go_down.csv", sep="\t", col.names=T, row.names=T)
+
+
+```
+
+
+
