@@ -1,8 +1,6 @@
 # Project Summary and Analysis Workflow
 
-Hello,  
-
-This repository contains the files and results associated with the analysis described below. It also includes an **HTML knitted report** of the R code used for downstream analyses.
+This repository contains the files and results associated with the analysis described below. This project was done for a Statistical genomics class. It also includes an **HTML knitted report** of the R code used for downstream analyses.
 
 ---
 
