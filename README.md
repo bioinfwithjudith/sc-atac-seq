@@ -63,7 +63,7 @@ Output files are found in the `output/` folder:
 
 
 
-<--
+<!--
 
 Hello, I have attached files concerning the results to this email and a summary of what was done to get the results. I also included the html knit version of the R code.
  
@@ -83,4 +83,4 @@ a.	File from this analysis found in output folder (attached to this email)
 b.	*go_up.csv: upregulated gene enrichment
 c.	*go_down.csv downregulated gene enrichment
 
---!>
+-->
